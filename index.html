@@ -5130,20 +5130,27 @@
     // 경기 엔진의 현재 점유 팀/공격 구역을 시각화 좌표계로 투영합니다.
     // 좌표 자체를 별도 경기 결과로 만들지 않고, 실제 경기 상태(m.ballZone)를 기준으로 계산합니다.
     const slotXY = {
-      GK:[500,505], LB:[205,438], LCB:[385,450], CB:[500,455], RCB:[615,450], RB:[795,438],
-      LWB:[180,385], RWB:[820,385], LDM:[405,385], CDM:[500,390], RDM:[595,385],
-      LCM:[390,330], CM:[500,335], RCM:[610,330], LM:[230,320], RM:[770,320],
-      LW:[235,245], LAM:[390,265], CAM:[500,270], RAM:[610,265], RW:[765,245],
-      LS:[420,220], ST:[500,210], RS:[580,220]
+      // 배경 이미지의 실제 잔디 영역(약 y=180~445)에 맞춘 월드 좌표
+      GK:[500,430], LB:[205,392], LCB:[385,405], CB:[500,408], RCB:[615,405], RB:[795,392],
+      LWB:[180,365], RWB:[820,365], LDM:[405,360], CDM:[500,365], RDM:[595,360],
+      LCM:[390,325], CM:[500,330], RCM:[610,325], LM:[230,315], RM:[770,315],
+      LW:[235,275], LAM:[390,285], CAM:[500,290], RAM:[610,285], RW:[765,275],
+      LS:[420,245], ST:[500,240], RS:[580,245]
     };
     const defaultSlots = ['GK','LB','LCB','RCB','RB','CDM','LCM','RCM','LW','ST','RW'];
     const zone = Math.max(0, Math.min(5, Number(m.ballZone ?? 2)));
     const attackDir = {home:1, away:-1};
+    // ballZone은 이미 홈/원정 모두 동일한 경기장 월드 좌표(왼쪽 0 ~ 오른쪽 5)입니다.
+    // 원정팀이라고 다시 뒤집으면 공과 카메라가 반대편으로 순간 이동합니다.
     const zoneX = [90,255,405,595,745,910][zone];
-    const ballX = m.ballOwnerSide === 'home' ? zoneX : 1000-zoneX;
-    const ballY = 355 + (zone <= 1 ? -34 : zone >= 4 ? 28 : 0);
+    const ballX = zoneX;
     const carrierSide = m.visualCarrierSide || m.ballOwnerSide || 'home';
     const carrierId = (zone >= 4 && m.visualShooterId) ? m.visualShooterId : m.visualCarrierId;
+    const carrierTeam = m.teams[carrierSide];
+    const carrierIndex = carrierTeam?.players?.findIndex(p => p && p.id === carrierId) ?? -1;
+    const carrierSlot = carrierIndex >= 0 ? (carrierTeam.slotAssignments?.[carrierIndex] || carrierTeam.players[carrierIndex].pos) : null;
+    const carrierBaseY = carrierSlot && slotXY[carrierSlot] ? slotXY[carrierSlot][1] : 330;
+    const ballY = Math.max(205, Math.min(430, carrierBaseY + (zone <= 1 ? -10 : zone >= 4 ? 12 : 0)));
 
     const all = [];
     for (const side of ['home','away']) {
@@ -5158,8 +5165,12 @@
         // 공격 시 전방 라인은 전진하고, 수비 라인은 공의 위치에 맞춰 압축됩니다.
         const lineWeight = /^(LW|RW|LS|ST|RS|LAM|RAM|CAM)$/.test(slot) ? 1.0 :
                            /^(LCM|CM|RCM|LM|RM|LDM|CDM|RDM|LWB|RWB)$/.test(slot) ? .58 : .28;
-        let x = (side === 'away' ? 1000 - base[0] : base[0]) + progress * (attacking ? 19 : 11) * lineWeight;
-        let y = base[1] + (attacking ? (zone-2.5)*3.5 : (2.5-zone)*2.2);
+        let x = (side === 'away' ? 1000 - base[0] : base[0]) + progress * (attacking ? 34 : 23) * lineWeight;
+        let y = base[1] + (attacking ? (zone-2.5)*7 : (2.5-zone)*5);
+        // 공이 좌우로 이동하면 양 팀의 블록도 함께 이동합니다. 포메이션 간격은 유지합니다.
+        const blockShift = (ballX - 500) * (attacking ? .13 : .17);
+        x += blockShift;
+        y += (ballY - 330) * (attacking ? .12 : .16);
         // 폭을 유지하되 공이 있는 쪽으로 가까운 측면 선수들이 좁혀 들어옵니다.
         const lane = base[0] < 360 ? -1 : base[0] > 640 ? 1 : 0;
         if (lane && zone >= 3) y += lane * (attacking ? -5 : 3);
@@ -5170,9 +5181,9 @@
         const distBall = Math.max(1, Math.hypot(dxBall, dyBall));
         const proximity = Math.max(0, 1 - distBall / 560);
         if (attacking) {
-          const support = /^(LW|RW|LS|ST|RS|LAM|RAM|CAM|LCM|CM|RCM)$/.test(slot) ? .18 : .10;
+          const support = /^(LW|RW|LS|ST|RS|LAM|RAM|CAM|LCM|CM|RCM)$/.test(slot) ? .27 : .17;
           x += dxBall * support;
-          y += dyBall * support * .72;
+          y += dyBall * support * .82;
           // 공을 가진 선수 주변에는 짧은 패스 선택지가 생기도록 간격을 벌립니다.
           if (!isCarrier && distBall < 245) {
             const sideBias = base[0] < 500 ? -1 : 1;
@@ -5181,17 +5192,18 @@
           }
         } else {
           const pressRole = /^(LW|RW|LS|ST|RS|LAM|RAM|CAM|LCM|CM|RCM|LM|RM)$/.test(slot);
-          const press = pressRole ? .22 : .13;
-          x += dxBall * press * (0.55 + proximity * .65);
-          y += dyBall * press * (0.55 + proximity * .65);
+          const press = pressRole ? .31 : .21;
+          x += dxBall * press * (0.62 + proximity * .72);
+          y += dyBall * press * (0.62 + proximity * .72);
           // 수비 라인은 공과 골문 사이를 지키며 함께 좁혀집니다.
           const ownGoalX = side === 'home' ? 70 : 930;
           x += (ownGoalX - x) * .025;
         }
         if (isCarrier) { x = ballX - dir * 5; y = ballY - 9; }
         // 원근 경기장 가장자리 밖으로 선수가 밀려나지 않도록 실제 플레이 영역 안에 고정합니다.
-        x = Math.max(58, Math.min(942, x));
-        y = Math.max(118, Math.min(602, y));
+        x = Math.max(62, Math.min(938, x));
+        // 배경 이미지에서 실제 잔디가 존재하는 세로 범위 안으로 제한
+        y = Math.max(190, Math.min(445, y));
         all.push({p,side,i,x,y,isCarrier,slot});
       });
     }
@@ -5279,12 +5291,12 @@
     const stadiumSvg = document.getElementById('live-stadium-svg');
     if (stadiumSvg) {
       const viewW = 720, viewH = 410;
-      // 공을 화면 중앙 근처에 두되, 경기장 전체 배경 밖으로 카메라가 나가지 않게 제한합니다.
+      // SVG 배경은 1000x560입니다. 카메라가 이 월드 바깥으로 나가지 않게 제한합니다.
       const targetLeft = Math.max(0, Math.min(1000 - viewW, visualBallX - viewW / 2));
-      const targetTop = Math.max(0, Math.min(720 - viewH, visualBallY - viewH / 2));
-      if (!m.liveCamera) m.liveCamera = { x: targetLeft, y: targetTop };
-      m.liveCamera.x += (targetLeft - m.liveCamera.x) * .22;
-      m.liveCamera.y += (targetTop - m.liveCamera.y) * .22;
+      const targetTop = Math.max(0, Math.min(560 - viewH, visualBallY - viewH / 2));
+      if (!m.liveCamera) m.liveCamera = { x: 140, y: 75 };
+      m.liveCamera.x += (targetLeft - m.liveCamera.x) * .18;
+      m.liveCamera.y += (targetTop - m.liveCamera.y) * .18;
       stadiumSvg.setAttribute('viewBox', `${m.liveCamera.x.toFixed(1)} ${m.liveCamera.y.toFixed(1)} ${viewW} ${viewH}`);
     }
     const owner = m.ballOwnerSide === 'home' ? m.teams.home.club.name : m.teams.away.club.name;
